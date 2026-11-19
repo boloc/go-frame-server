@@ -3,6 +3,7 @@ package monitor
 
 import (
 	"context"
+	"net/http"
 	"runtime"
 	"strconv"
 	"time"
@@ -78,10 +79,30 @@ func HTTPMetrics() gin.HandlerFunc {
 			biz = strconv.Itoa(int(code))
 		}
 
-		method := c.Request.Method
+		method := metricMethod(c.Request.Method)
 		status := strconv.Itoa(c.Writer.Status())
 		httpRequestsTotal.WithLabelValues(method, route, status, biz).Inc()
 		httpRequestDuration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+	}
+}
+
+const metricMethodOther = "OTHER"
+
+// metricMethod 把请求行里的方法收敛成标准集合，其余归为 OTHER，防止伪造随机方法名撑爆 Prometheus 标签基数。
+func metricMethod(method string) string {
+	switch method {
+	case http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodConnect,
+		http.MethodOptions,
+		http.MethodTrace:
+		return method
+	default:
+		return metricMethodOther
 	}
 }
 

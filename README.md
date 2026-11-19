@@ -143,7 +143,7 @@ rdb    := frame.GetRedisCmdable()           // 通用 Redis 接口，自动适�
 | 能力 | 包路径 | 说明 | 示例位置 |
 | --- | --- | --- | --- |
 | 统一响应/绑定/校验 | `pkg/frame/webx` | `Success` / `Fail` / `FailWithStatus` + `Bind*`；`SetOnFail`、`IncludeCallerInResponse`、`BizCode` | `/test/success`、`/test/not-found`、`/test/not-found-with-status`；钩子与 Caller 开关：`cmd/example/main.go` |
-| 统一错误类型 | `pkg/errs` | `*errs.Error`（构造时记 `Caller` + `Func`）；`RegisterHTTPStatus` / `RegisterMessage` | `/test/business-error` + `internal/example/bizerr`；`/test/database-error` |
+| 统一错误类型 | `pkg/errs` | `*errs.Error`（构造时记 `Caller` + `Func`）；`RegisterHTTPStatus` / `RegisterMessage` + `NewArgs`（`{0}/{1}` 占位符）；防试探模糊错误 `ConfigureHideDetail` / `InvalidRequest` / `Hide` | `/test/business-error` + `internal/example/bizerr`；`/test/database-error` |
 | 幂等 | `pkg/frame/idempotency` | Redis `SETNX`；`Required` / `FailOpen` / `WithScopeFunc` | `POST /api/orders`（`cmd/example/route/order_route.go`） |
 | 限流 | `pkg/frame/ratelimit` | `Smooth` 平滑限流（GCRA）、`Fixed` 固定窗口、`Sliding` 滑动窗口、`WithBan` 持续超限才封禁、封禁时长逐级加长；中间件挂在哪一层这一层共用额度，规则名不同的两层各算各的；logic 里可用 `Allow` / `Status` / `Reset` 按账号、手机号限流 | `/api/products` 组（`cmd/example/route/product_route.go`） |
 | 定时任务 | `pkg/frame/cron` | 防并发重入、执行指标、优雅关闭；`Exclusive` 走 Redis 锁 | `cmd/example/cron/cron.go`；`GET /api/cron/tasks` |
@@ -152,10 +152,10 @@ rdb    := frame.GetRedisCmdable()           // 通用 Redis 接口，自动适�
 | 健康检查 | `pkg/frame/healthcheck` | `/livez` 存活；`/readyz`（及兼容别名 `/health`）就绪 | `cmd/example/route/route.go` |
 | 统一失败通知 | `pkg/alert` | 全局单 Hook；`Dropped()` 是打满 64 并发后的丢弃计数 | `cmd/example/main.go` 的 `alert.SetHook`；`GET /test/alert-dropped` |
 | 对象存储 | `pkg/frame/storage` | S3 兼容客户端 | `/test/storage/*`（`cmd/example/route/storage_route.go`） |
-| 进程时区 | `pkg/util.SetProcessTimezone` | 设置 `time.Local`；展示时间用 `util.FormatLocal` | `cmd/example/bootstrap/timezone.go`；`GET /test/timezone` |
+| 进程时区与 UTC | `pkg/util` | `SetProcessTimezone` 设置 `time.Local`；本地展示用 `FormatLocal`，接口毫秒级 UTC 用 `UTCTime` / `FormatUTC` / `ParseUTC` | `cmd/example/bootstrap/timezone.go`；`GET /test/timezone` |
 | 分页 | `pkg/frame/pagination` | GORM scope + 统一分页请求/响应 | `GET /api/products/list` |
 | 参数校验 | `pkg/frame/validate` | `validate:` tag；可选 `Validatable` | tag：`GET /test/validation-error`；`Validatable`：`POST /test/validatable`；validation 层：`POST /api/orders` |
-| 请求上下文 | `pkg/frame/reqctx` | RequestID / ClientIP / RequestBody / CustomData | `GET`/`POST /test/reqctx` |
+| 请求上下文 | `pkg/frame/reqctx` | RequestID / `ClientIP(c)` / `ClientIPFromContext(ctx)` / RequestBody / CustomData | `GET`/`POST /test/reqctx` |
 | 出站 HTTP | `pkg/util.GetClient` / `GetNamedClient` | resty 客户端，默认重试幂等方法 | `/test/http-client/*` |
 | 枚举下拉 | `pkg/util/options` | 一次 `Put` 同时拿列表和查找表 | `GET /api/products/options`（`internal/example/enum/product.go`） |
 | 集合辅助 | `pkg/util/maps` | `MapBuilder` / `SliceToMap` / `GetOrDefault` 等 | `GET /test/maps` |
@@ -166,6 +166,8 @@ rdb    := frame.GetRedisCmdable()           // 通用 Redis 接口，自动适�
 
 | 中间件 | 说明 | 示例位置 |
 | --- | --- | --- |
+| `CORS` | 跨域头与 `OPTIONS` 204 预检短路；`WithAllowOrigins`、`WithAllowMethods`、`WithExtraAllowHeaders`、`WithExposeHeaders` | 按需挂在链路最前 |
+| `JunkFilter` | 前置路径与方法白名单，非白名单直接 404/405 + `Allow`，零日志零配额消耗，仅记 `http_junk_dropped_total{method}` | 公网服务挂在 `ContextMiddleware` 之前 |
 | `ContextMiddleware` | 生成/回显 `X-Request-Id`，捕获请求体供 `reqctx` 使用 | `cmd/example/bootstrap/gin.go`；字段演示 `/test/reqctx` |
 | `AccessLog` | 一个请求一条结构化访问日志（含 `biz_code`、`request_id`、耗时、错误详情）；业务码 5xxxx 为 Error，其它失败为 Warn；记录 `query` 和 JSON/表单 `body`，各截断到 4KB（`WithParamMaxBytes`），截断时值末尾带 `…[truncated, N bytes total]` 并加 `query_truncated` / `body_truncated`；要脱敏的字段由业务用 `WithSensitiveKeys` 指定，值记成 `***`，框架不内置；默认跳过探针和 `/metrics` | `cmd/example/bootstrap/gin.go`（`WithSlowThreshold(1s)`） |
 | `MaxBodyBytes` | 限制单次请求体大小（GinComponent 默认 4MB） | 由 `NewGinComponent` 内置挂载；演示 `POST /test/body-limit` |

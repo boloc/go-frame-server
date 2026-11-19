@@ -444,9 +444,11 @@ func TestMiddlewareSharesQuotaAcrossRoutes(t *testing.T) {
 	l, _ := newMiniLimiter(t)
 	r := newEngine(Middleware(Sliding("global", 2, time.Minute), WithLimiter(l)))
 
-	if w := get(r, "/a"); w.Code != http.StatusOK || w.Header().Get("X-RateLimit-Remaining") != "1" {
-		t.Fatalf("/a: %d %v", w.Code, w.Header())
+	w1 := get(r, "/a")
+	if w1.Code != http.StatusOK {
+		t.Fatalf("/a: %d %v", w1.Code, w1.Header())
 	}
+	assertNoQuotaHeaders(t, "allowed", w1.Header())
 	if w := get(r, "/b"); w.Code != http.StatusOK {
 		t.Fatalf("/b: %d", w.Code)
 	}
@@ -454,11 +456,60 @@ func TestMiddlewareSharesQuotaAcrossRoutes(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("third request across routes: %d", w.Code)
 	}
+	assertNoQuotaHeaders(t, "limited", w.Header())
 	if got := w.Header().Get("Retry-After"); got != "60" {
 		t.Fatalf("Retry-After %q", got)
 	}
 	if !strings.Contains(w.Body.String(), "42900") {
 		t.Fatalf("body %s", w.Body.String())
+	}
+}
+
+func assertNoQuotaHeaders(t *testing.T, where string, h http.Header) {
+	t.Helper()
+	for _, key := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
+		if h.Get(key) != "" {
+			t.Fatalf("%s leaked %s: %v", where, key, h)
+		}
+	}
+}
+
+func TestByIPGroupsIPv6Prefix64(t *testing.T) {
+	cases := []struct {
+		raw, want string
+	}{
+		{"1.2.3.4", "1.2.3.4"},
+		{"::ffff:1.2.3.4", "1.2.3.4"},
+		{"2001:db8:1234:5678::1", "2001:db8:1234:5678::/64"},
+		{"2001:db8:1234:5678:aaaa:bbbb:cccc:dddd", "2001:db8:1234:5678::/64"},
+		{"2001:db8:1234:5679::1", "2001:db8:1234:5679::/64"},
+		{"::1", "::/64"},
+		{"", ""},
+		{"not-an-ip", "not-an-ip"},
+	}
+	for _, tc := range cases {
+		if got := normalizeIPKey(tc.raw); got != tc.want {
+			t.Fatalf("normalizeIPKey(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	l, _ := newMiniLimiter(t)
+	r := newEngine(Middleware(Sliding("v6", 1, time.Minute), WithLimiter(l)))
+	do := func(remote string) int {
+		req := httptest.NewRequest(http.MethodGet, "/a", nil)
+		req.RemoteAddr = remote
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := do("[2001:db8:1:2::1]:12345"); code != http.StatusOK {
+		t.Fatalf("first v6 host: %d", code)
+	}
+	if code := do("[2001:db8:1:2::9999]:12345"); code != http.StatusTooManyRequests {
+		t.Fatalf("same /64 subnet rotated suffix must share quota: %d", code)
+	}
+	if code := do("[2001:db8:1:3::1]:12345"); code != http.StatusOK {
+		t.Fatalf("different /64 subnet has own quota: %d", code)
 	}
 }
 
@@ -533,8 +584,14 @@ func TestMiddlewareCanceledRequestIsNotDegraded(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	if w := get(r, "/a"); w.Code != http.StatusOK || w.Header().Get("X-RateLimit-Remaining") != "1" {
+	if w := get(r, "/a"); w.Code != http.StatusOK {
+		t.Fatalf("/a first after cancel: %d", w.Code)
+	}
+	if w := get(r, "/a"); w.Code != http.StatusOK {
 		t.Fatalf("canceled request consumed quota: %d %v", w.Code, w.Header())
+	}
+	if w := get(r, "/a"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("third normal request should hit limit: %d", w.Code)
 	}
 }
 

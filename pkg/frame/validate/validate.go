@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/go-playground/validator/v10"
@@ -17,10 +18,23 @@ type Validatable interface {
 	Validate() error
 }
 
+// Describer 把单个字段校验失败转成可读文案；field 已转为 snake_case。
+type Describer func(field string, fe validator.FieldError) string
+
 var (
-	once     sync.Once
-	instance *validator.Validate
+	once            sync.Once
+	instance        *validator.Validate
+	customDescriber atomic.Pointer[Describer]
 )
+
+// SetDescriber 自定义字段校验失败的文案生成器（例如切换为中文或多语言）；传 nil 恢复默认英文文案。
+func SetDescriber(fn Describer) {
+	if fn == nil {
+		customDescriber.Store(nil)
+		return
+	}
+	customDescriber.Store(&fn)
+}
 
 // Validator 返回全局共享的 validator 实例（并发安全）。自定义规则在 bootstrap 中 RegisterValidation。
 func Validator() *validator.Validate {
@@ -39,39 +53,38 @@ func Struct(v any) map[string]string {
 
 	fieldErrs, ok := err.(validator.ValidationErrors)
 	if !ok {
-		// 非字段级错误（例如传入非结构体）时整体返回。
 		return map[string]string{"_error": err.Error()}
+	}
+
+	desc := defaultDescribe
+	if custom := customDescriber.Load(); custom != nil {
+		desc = *custom
 	}
 
 	out := make(map[string]string, len(fieldErrs))
 	for _, fe := range fieldErrs {
-		out[toSnakeCase(fe.Field())] = describe(fe)
+		field := toSnakeCase(fe.Field())
+		out[field] = desc(field, fe)
 	}
 	return out
 }
 
-// describe 把 FieldError 转成可读说明；未覆盖的 tag 走默认文案。
-func describe(fe validator.FieldError) string {
-	field := toSnakeCase(fe.Field())
+func defaultDescribe(field string, fe validator.FieldError) string {
 	switch fe.Tag() {
 	case "required":
-		return fmt.Sprintf("%s 不能为空", field)
-	case "min":
-		return fmt.Sprintf("%s 不能小于 %s", field, fe.Param())
-	case "max":
-		return fmt.Sprintf("%s 不能大于 %s", field, fe.Param())
+		return fmt.Sprintf("%s is required", field)
+	case "min", "gte":
+		return fmt.Sprintf("%s must be at least %s", field, fe.Param())
+	case "max", "lte":
+		return fmt.Sprintf("%s must be at most %s", field, fe.Param())
 	case "len":
-		return fmt.Sprintf("%s 长度必须为 %s", field, fe.Param())
+		return fmt.Sprintf("%s length must be %s", field, fe.Param())
 	case "email":
-		return fmt.Sprintf("%s 不是合法的邮箱地址", field)
+		return fmt.Sprintf("%s must be a valid email", field)
 	case "oneof":
-		return fmt.Sprintf("%s 必须是以下取值之一: %s", field, fe.Param())
-	case "gte":
-		return fmt.Sprintf("%s 不能小于 %s", field, fe.Param())
-	case "lte":
-		return fmt.Sprintf("%s 不能大于 %s", field, fe.Param())
+		return fmt.Sprintf("%s must be one of: %s", field, fe.Param())
 	default:
-		return fmt.Sprintf("%s 未通过校验规则: %s", field, fe.Tag())
+		return fmt.Sprintf("%s failed validation: %s", field, fe.Tag())
 	}
 }
 

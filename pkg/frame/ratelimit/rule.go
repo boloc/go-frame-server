@@ -117,7 +117,6 @@ func (r Rule) WithBan(b Ban) Rule {
 func (r Rule) Name() string { return r.name }
 
 // Capacity 一次最多能放行的次数：Smooth 是 burst，Sliding、Fixed 是 limit。
-// 也是响应头 X-RateLimit-Limit 的值。
 func (r Rule) Capacity() int {
 	if r.algo == algoSmooth {
 		return r.burst

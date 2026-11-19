@@ -34,9 +34,9 @@ func ContextMiddleware() gin.HandlerFunc {
 			if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge {
 				// 用 Wrap 而不是 RequestTooLarge：把 *http.MaxBytesError 留在 Err 里，
 				// SetOnFail 的回调才能取出 Limit 报出「限制多少、客户端发了多少」。
-				webx.FailWithStatus(c, errs.Wrap(errs.CodeRequestTooLarge, err, "请求体超过大小限制"))
+				webx.FailWithStatus(c, errs.Wrap(errs.CodeRequestTooLarge, err, ""))
 			} else {
-				webx.FailWithStatus(c, errs.Wrap(errs.CodeInvalidParams, err, "请求体读取失败"))
+				webx.FailWithStatus(c, errs.Wrap(errs.CodeInvalidParams, err, ""))
 			}
 			c.Abort()
 			return

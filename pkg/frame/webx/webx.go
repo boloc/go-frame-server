@@ -153,31 +153,31 @@ func logFailure(c *gin.Context, err error, e *errs.Error) {
 	logger.Warn("webx: request failed", fields...)
 }
 
-// Bind 按 Content-Type 绑定并做字段校验，失败返回 *errs.Error。
+// Bind 按 Content-Type 绑定并做字段校验，失败返回 *errs.Error（文案取 CodeInvalidParams 登记值）。
 func Bind(c *gin.Context, req any) error {
 	if err := c.ShouldBind(req); err != nil {
-		return errs.Wrap(errs.CodeInvalidParams, err, "请求参数格式错误").AtCaller(1)
+		return errs.Wrap(errs.CodeInvalidParams, err, "").AtCaller(1)
 	}
 	return runValidate(req)
 }
 
 func BindQuery(c *gin.Context, req any) error {
 	if err := c.ShouldBindQuery(req); err != nil {
-		return errs.Wrap(errs.CodeInvalidParams, err, "请求参数格式错误").AtCaller(1)
+		return errs.Wrap(errs.CodeInvalidParams, err, "").AtCaller(1)
 	}
 	return runValidate(req)
 }
 
 func BindJSON(c *gin.Context, req any) error {
 	if err := c.ShouldBindJSON(req); err != nil {
-		return errs.Wrap(errs.CodeInvalidParams, err, "请求参数格式错误").AtCaller(1)
+		return errs.Wrap(errs.CodeInvalidParams, err, "").AtCaller(1)
 	}
 	return runValidate(req)
 }
 
 func BindURI(c *gin.Context, req any) error {
 	if err := c.ShouldBindUri(req); err != nil {
-		return errs.Wrap(errs.CodeInvalidParams, err, "路径参数格式错误").AtCaller(1)
+		return errs.Wrap(errs.CodeInvalidParams, err, "").AtCaller(1)
 	}
 	return runValidate(req)
 }
@@ -194,7 +194,7 @@ func BindURI(c *gin.Context, req any) error {
 func BindWithQueryFallback(c *gin.Context, req any) error {
 	if err := c.ShouldBind(req); err != nil {
 		if fallbackErr := c.ShouldBindQuery(req); fallbackErr != nil {
-			return errs.Wrap(errs.CodeInvalidParams, err, "请求参数格式错误").AtCaller(1)
+			return errs.Wrap(errs.CodeInvalidParams, err, "").AtCaller(1)
 		}
 	}
 	return runValidate(req)
@@ -204,7 +204,7 @@ func BindWithQueryFallback(c *gin.Context, req any) error {
 // 业务 Validate() 自己返回的 *errs.Error 原样透传，位置已经是业务的。
 func runValidate(req any) error {
 	if fields := validate.Struct(req); fields != nil {
-		return errs.InvalidParams("参数校验失败").WithFields(fields).AtCaller(2)
+		return errs.InvalidParams("").WithFields(fields).AtCaller(2)
 	}
 
 	if v, ok := req.(validate.Validatable); ok {

@@ -37,8 +37,8 @@ handler    func ProductList(c *gin.Context) { ... logic.NewProductLogic().GetLis
 
 `webx.Bind`/`BindQuery`/`BindJSON`/`BindURI` 内部调用的是 `c.ShouldBind*`，这一步本身会触发 gin **自带的一套 validator**（默认识别 `binding:` tag），和框架 `pkg/frame/validate` 是完全独立的两个实例。如果字段上混用了 `binding:` tag：
 
-1. gin 会在 `ShouldBind*` 这一步就报错，走 `errs.Wrap(CodeInvalidParams, err, "请求参数格式错误")` 这个通用兜底分支；
-2. 这条路径**没有** `pkg/frame/validate` 那种逐字段中文说明和 `Fields` map，前端只能拿到一句笼统的"请求参数格式错误"。
+1. gin 会在 `ShouldBind*` 这一步就报错，走 `errs.Wrap(CodeInvalidParams, err, "")` 这个通用兜底分支（文案取 `CodeInvalidParams` 默认值 `"invalid request parameters"` 或应用通过 `RegisterMessage` 登记的值）；
+2. 这条路径**没有** `pkg/frame/validate` 那种逐字段说明和 `Fields` map，前端只能拿到一句笼统的参数错误文案。
 
 也就是说混用不会报错、能跑，但会让参数校验的错误体验在不知不觉中退化，且不容易在 review 时看出来。
 
@@ -268,9 +268,11 @@ _ = ratelimit.Reset(ctx, loginFail, account) // 登录成功清零
   本框架"`webx.Fail` 默认永远 200"的一般约定——限流是专门设计给网关/负载均衡器/客户端
   退避逻辑识别的信号，这些组件普遍认 HTTP 状态码，不会去解析业务响应体里的 `code`。
   如果前端确实只处理 200 + body.code，用 `WithUseRealStatus(false)` 切回 `webx.Fail`。
-- 响应头：`X-RateLimit-Limit` 是规则容量（`Smooth` 是 `burst`，`Sliding` 是 `limit`），
-  `X-RateLimit-Remaining` 是还能立刻放行几次，`X-RateLimit-Reset` 是额度完全恢复还要几秒；
-  被拒时 `Retry-After` 是至少还要等几秒，封禁中是封禁剩余时间。
+- 响应头：不返回 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` 额度头，
+  避免刷子按剩余次数贴边控频、绕开封禁；被拒时返回 `Retry-After`（至少还要等几秒，封禁中是封禁剩余时间），
+  供正常客户端退避停手。
+- `ratelimit.ByIP`（及 `ByRoute`）对真 IPv6 自动归并到 `/64` 子网（IPv4-mapped IPv6 先还原成 IPv4），
+  防止同一 `/64` 内轮换后缀地址绕过限流和封禁。
 - 要在被拒时告警或记录（例如推飞书），用 `WithOnLimited`。
 
 参考实现：`cmd/example/route/product_route.go` 的 `/api/products` 组。`Smooth("products", 10, time.Minute, 5)` 配 `ByRoute`，所以 `/list`、`/summary`、`/:id` 各自平均每分钟 10 次、最多连续 5 次，不是整组共用一份额度。

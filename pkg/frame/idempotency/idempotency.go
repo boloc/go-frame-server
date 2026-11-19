@@ -114,7 +114,7 @@ func Middleware(opts ...Option) gin.HandlerFunc {
 		key := c.GetHeader(o.Header)
 		if key == "" {
 			if o.Required {
-				webx.Fail(c, errs.InvalidParams("缺少 "+o.Header+" 请求头，该接口要求幂等保护"))
+				webx.Fail(c, errs.InvalidParams("missing required header: "+o.Header))
 				c.Abort()
 				return
 			}
@@ -186,7 +186,7 @@ func degrade(c *gin.Context, o *Options, reason, key string, err error) {
 	}
 
 	logger.Warn("idempotency: degraded, rejecting request (FailOpen=false)", fields...)
-	webx.Fail(c, errs.New(errs.CodeCache, "幂等保护服务暂时不可用，请稍后重试"))
+	webx.Fail(c, errs.New(errs.CodeCache, ""))
 	c.Abort()
 }
 
@@ -195,13 +195,13 @@ func replayOrReject(c *gin.Context, client redisClient, redisKey string) {
 
 	cached, err := client.Get(c.Request.Context(), redisKey).Result()
 	if err != nil || cached == processingMarker {
-		webx.Fail(c, errs.Conflict("相同的幂等键正在处理中或刚被使用过，请稍后重试，不要重复提交"))
+		webx.Fail(c, errs.Conflict("idempotency key is already in progress or recently used"))
 		return
 	}
 
 	var resp cachedResponse
 	if err := json.Unmarshal([]byte(cached), &resp); err != nil {
-		webx.Fail(c, errs.Conflict("重复请求"))
+		webx.Fail(c, errs.Conflict(""))
 		return
 	}
 	// 重放的是缓存的原始字节，没有经过 webx.Success/Fail，所以 webx.BizCodeKey 不会被写入，

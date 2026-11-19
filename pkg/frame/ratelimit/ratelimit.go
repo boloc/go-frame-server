@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/netip"
 	"slices"
 	"strconv"
 	"time"
@@ -35,16 +36,37 @@ import (
 type KeyFunc func(c *gin.Context) string
 
 // ByIP 按客户端 IP。挂在哪一层，这一层的所有接口共用一份额度。
+// IPv6 归并到 /64 子网（IPv4-mapped IPv6 先还原成 IPv4）：运营商通常给终端下发整段 /64，
+// 同一子网内轮换后缀地址共用一份额度，防止换后缀绕过限流与封禁。
 func ByIP(c *gin.Context) string {
-	if ip := reqctx.FromGin(c).ClientIP; ip != "" {
-		return ip
+	return normalizeIPKey(reqctx.ClientIP(c))
+}
+
+// normalizeIPKey 将 IPv4 原样返回，IPv4-mapped IPv6 先还原成 IPv4，真 IPv6 归并到 /64 前缀。
+func normalizeIPKey(raw string) string {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return raw
 	}
-	return c.ClientIP()
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return raw
+	}
+	return prefix.Masked().String()
 }
 
 // ByRoute 按路由 + 客户端 IP。同一层里每条路由各算各的。
+// 未匹配任何已注册路由时 FullPath 为空，统一记为 unmatched|<ip>。
 func ByRoute(c *gin.Context) string {
-	return c.FullPath() + "|" + ByIP(c)
+	route := c.FullPath()
+	if route == "" {
+		route = "unmatched"
+	}
+	return route + "|" + ByIP(c)
 }
 
 // SkipPaths 按请求路径精确匹配跳过限流，通常用来放过 /health、/metrics 这类探针。
@@ -121,8 +143,8 @@ func WithLimiter(l *Limiter) Option { return func(o *Options) { o.Limiter = l } 
 //	ratelimit.WithLimiter(l)           换一个 Redis，测试用
 //
 // 规则名决定计数：全局一层和分组一层各用各的规则名，就是两份独立的额度，请求要两层都过。
-// 响应头：X-RateLimit-Limit 是规则容量，X-RateLimit-Remaining 是还能立刻放行几次，
-// X-RateLimit-Reset 是额度完全恢复还要几秒；被拒时 Retry-After 是至少还要等几秒。
+// 不返回 X-RateLimit-Limit / Remaining / Reset 额度头，避免刷子按剩余次数贴边控频、绕开封禁；
+// 被拒时返回 Retry-After（至少还要等几秒，封禁中为封禁剩余秒数），供正常客户端退避停手。
 func Middleware(rule Rule, opts ...Option) gin.HandlerFunc {
 	rule.mustValid()
 	// 路由注册阶段就确认命名空间已注入，漏了直接启动失败，而不是等第一个请求 panic。
@@ -166,10 +188,6 @@ func Middleware(rule Rule, opts ...Option) gin.HandlerFunc {
 			return
 		}
 
-		c.Header("X-RateLimit-Limit", strconv.Itoa(res.Limit))
-		c.Header("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
-		c.Header("X-RateLimit-Reset", strconv.Itoa(ceilSeconds(res.ResetAfter)))
-
 		if !res.Allowed {
 			if o.OnLimited != nil {
 				o.OnLimited(c, key, res)
@@ -196,7 +214,7 @@ func degrade(c *gin.Context, o *Options, rule Rule, err error) {
 	}
 
 	logger.Warn("ratelimit: degraded, rejecting request (FailOpen=false)", fields...)
-	webx.Fail(c, errs.New(errs.CodeCache, "限流服务暂时不可用，请稍后重试"))
+	webx.Fail(c, errs.New(errs.CodeCache, ""))
 	c.Abort()
 }
 

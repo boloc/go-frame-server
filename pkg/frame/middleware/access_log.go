@@ -56,10 +56,7 @@ func AccessLog(opts ...AccessLogOption) gin.HandlerFunc {
 
 		slow := cfg.slowThreshold > 0 && latency >= cfg.slowThreshold
 		rc := reqctx.FromGin(c)
-		clientIP := rc.ClientIP
-		if clientIP == "" {
-			clientIP = c.ClientIP()
-		}
+		clientIP := reqctx.ClientIP(c)
 
 		// 顺序按控制台从左往右读：先结果，再错误详情（作用域字段），最后是排查用的上下文。
 		fields := []logger.Field{

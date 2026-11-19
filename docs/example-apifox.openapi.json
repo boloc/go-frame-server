@@ -276,27 +276,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "X-RateLimit-Limit": {
-                "description": "最多连续放行几次",
-                "example": "5",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Remaining": {
-                "description": "还能立刻放行几次",
-                "example": "0",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-RateLimit-Reset": {
-                "description": "额度完全恢复还要几秒",
-                "example": "30",
-                "schema": {
-                  "type": "string"
-                }
               }
             }
           }

@@ -24,9 +24,40 @@ const requestContextKey contextKey = "request"
 
 // FromGin 从 gin.Context 取出 RequestContext，找不到时返回空对象，不会为 nil。
 func FromGin(c *gin.Context) *RequestContext {
+	if c == nil || c.Request == nil {
+		return &RequestContext{GinContext: c}
+	}
 	rc := FromContext(c.Request.Context())
 	rc.GinContext = c
 	return rc
+}
+
+// ClientIP 取本次 HTTP 请求的客户端 IP。
+// 优先返回 ContextMiddleware 已解析缓存的 ClientIP；未经过 ContextMiddleware 时回退调用 c.ClientIP()（遵循 Gin TrustedProxies）。
+func ClientIP(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if ip := FromGin(c).ClientIP; ip != "" {
+		return ip
+	}
+	return c.ClientIP()
+}
+
+// ClientIPFromContext 从标准 context.Context 取客户端 IP。
+// 优先返回已解析缓存的 ClientIP；为空且挂有 GinContext 时回退调用 GinContext.ClientIP()。
+func ClientIPFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	rc := FromContext(ctx)
+	if rc.ClientIP != "" {
+		return rc.ClientIP
+	}
+	if rc.GinContext != nil {
+		return rc.GinContext.ClientIP()
+	}
+	return ""
 }
 
 // Set 设置自定义数据。
