@@ -73,19 +73,19 @@ func BuildMysqlDSN(cfg MySQLDSNConfig) (string, error) {
 		return "", err
 	}
 
-	dsnCfg := mysql.Config{
-		User:                 cfg.User,
-		Passwd:               cfg.Password,
-		Net:                  "tcp",
-		Addr:                 fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
-		DBName:               cfg.Name,
-		ParseTime:            true,
-		Loc:                  location,
-		AllowNativePasswords: true,
-		Timeout:              dialTimeout,
-		ReadTimeout:          readTimeout,
-		WriteTimeout:         writeTimeout,
-	}
+	// 基于 NewConfig 保留 CheckConnLiveness=true 和默认 MaxAllowedPacket；
+	// 字面量零值会把 checkConnLiveness=false 写进 DSN，导致池中死连接借出时不走存活检查。
+	dsnCfg := mysql.NewConfig()
+	dsnCfg.User = cfg.User
+	dsnCfg.Passwd = cfg.Password
+	dsnCfg.Net = "tcp"
+	dsnCfg.Addr = fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	dsnCfg.DBName = cfg.Name
+	dsnCfg.ParseTime = true
+	dsnCfg.Loc = location
+	dsnCfg.Timeout = dialTimeout
+	dsnCfg.ReadTimeout = readTimeout
+	dsnCfg.WriteTimeout = writeTimeout
 
 	if cfg.Collation != "" {
 		dsnCfg.Collation = cfg.Collation
