@@ -1,6 +1,7 @@
 package route
 
 import (
+	exampleevent "github.com/boloc/go-frame-server/v2/cmd/example/event"
 	examplemw "github.com/boloc/go-frame-server/v2/internal/example/middleware"
 
 	"github.com/boloc/go-frame-server/v2/internal/example/handler"
@@ -34,5 +35,6 @@ func registerCapabilityRoutes(r *gin.Engine) {
 		testGroup.GET("/logger", handler.CapabilityLogger)
 		testGroup.GET("/alert-dropped", handler.CapabilityAlertDropped)
 		testGroup.GET("/redis-key", handler.CapabilityRedisKey)
+		testGroup.GET("/event", exampleevent.DemoHandler)
 	}
 }

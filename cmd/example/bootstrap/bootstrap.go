@@ -33,6 +33,12 @@ func Setup(f *frame.Frame, conf *config.ConfigComponent) {
 	// 初始化 ClickHouse，由 clickhouse.enabled 控制（默认启用）。
 	SetupClickHouse(f, conf)
 
+	// 初始化对象存储（可选能力，未配置时自动跳过）。处理函数若要用它，必须晚于事件总线关闭。
+	SetupStorage(conf)
+
+	// 初始化进程内事件总线。停机时先停 Gin 和定时任务，再排空队列，最后关依赖。
+	SetupEvent(f)
+
 	// 初始化定时任务调度器，随 Frame 生命周期启动/关闭；由 cron.enabled 控制（默认启用）。
 	// SetupCron(f, conf)
 
@@ -46,9 +52,6 @@ func Setup(f *frame.Frame, conf *config.ConfigComponent) {
 		constant.MySQLConfigDB:  configDBComponent,
 		constant.MySQLLogDB:     logDBComponent,
 	}, redisComponent)
-
-	// 初始化对象存储（可选能力，未配置时自动跳过）。
-	SetupStorage(conf)
 
 	// 初始化 Gin，并把 /metrics handler 链传给路由。
 	SetupGin(f, conf, metricsHandlers)

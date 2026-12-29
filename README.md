@@ -2,7 +2,7 @@
 
 一个轻量级 Go 应用框架（Go 1.27）：统一管理组件生命周期（启动顺序、优雅关闭、SIGHUP 热重启），
 提供常见基础设施（MySQL/Redis/ClickHouse/对象存储）和常见能力（幂等、限流、定时任务、
-双层刷新缓存、健康检查、统一错误/响应、统一失败通知）的开箱即用实现。RequestID、对象存储
+双层刷新缓存、进程内事件、健康检查、统一错误/响应、统一失败通知）的开箱即用实现。RequestID、对象存储
 默认对象键等使用标准库 `uuid`。
 
 `cmd/example` + `internal/example` 是一个完整的可运行示例应用，本文档提到的每一段代码都
@@ -17,6 +17,7 @@
 | 本文 | 总览 | 框架是什么、装哪些组件、生产检查清单 | `pkg/frame`、`cmd/example` |
 | `[docs/dev-commands.md](docs/dev-commands.md)` | How-to | 启动、清端口、探活、复制即用 curl | `config/frame-server.yml` 的 `server.port` |
 | `[docs/api-conventions.md](docs/api-conventions.md)` | 团队规范 | 命名、分层、校验、幂等/限流/访问器 | `cmd/example` + `internal/example` |
+| `[docs/event.md](docs/event.md)` | 进程内事件 | 发布/订阅、丢弃、停机、指标 | `pkg/frame/event` |
 | `[docs/example-apifox.openapi.json](docs/example-apifox.openapi.json)` | API 参考 | 导入 Apifox：路径、请求头、字段、错误码 | `cmd/example/route` + dto/handler |
 | `[config/frame-server.yml.example](config/frame-server.yml.example)` | 配置参考 | 键名和示例默认值（端口示例是 `10005`） | 复制为 `config/frame-server.yml` |
 | `[pkg/frame/storage/README.md](pkg/frame/storage/README.md)` | 存储 How-to | 对象存储接入 | `pkg/frame/storage` |
@@ -79,9 +80,10 @@ cmd/example/
 │   ├── migration.go       # 数据库自动迁移（可选，默认关闭）
 │   ├── redis.go           # Redis
 │   ├── clickhouse.go      # ClickHouse
+│   ├── storage.go         # 对象存储（可选能力）
+│   ├── event.go           # 进程内事件总线
 │   ├── cron.go             # 定时任务调度器
 │   ├── refreshcache.go    # 双层刷新只读缓存实例
-│   ├── storage.go         # 对象存储（可选能力）
 │   ├── monitor.go         # Prometheus 指标采集
 │   └── gin.go              # HTTP 服务
 └── route/
@@ -95,8 +97,9 @@ func Setup(f *frame.Frame, conf *config.ConfigComponent) {
    SetupTimezone(conf)
    SetupLogger(f, conf)
     mysqlComponent := SetupMySQL(f, conf)
-    // ... 其它命名 MySQL 实例、Redis、ClickHouse、定时任务、缓存、指标 ...
+    // ... 其它命名 MySQL 实例、Redis、ClickHouse、对象存储、事件总线、定时任务、缓存、指标 ...
     SetupStorage(conf)
+    SetupEvent(f)
     SetupGin(f, conf, metricsHandlers)
 }
 ```
@@ -147,6 +150,7 @@ rdb    := frame.GetRedisCmdable()           // 通用 Redis 接口，自动适�
 | 幂等 | `pkg/frame/idempotency` | Redis `SETNX`；`Required` / `FailOpen` / `WithScopeFunc` | `POST /api/orders`（`cmd/example/route/order_route.go`） |
 | 限流 | `pkg/frame/ratelimit` | `Smooth` 平滑限流（GCRA）、`Fixed` 固定窗口、`Sliding` 滑动窗口、`WithBan` 持续超限才封禁、封禁时长逐级加长；中间件挂在哪一层这一层共用额度，规则名不同的两层各算各的；logic 里可用 `Allow` / `Status` / `Reset` 按账号、手机号限流 | `/api/products` 组（`cmd/example/route/product_route.go`） |
 | 定时任务 | `pkg/frame/cron` | 防并发重入、执行指标、优雅关闭；`Exclusive` 走 Redis 锁 | `cmd/example/cron/cron.go`；`GET /api/cron/tasks` |
+| 进程内事件 | `pkg/frame/event` | 按类型发布、逐条/批量订阅、队列满丢弃、停机排空；失败不重试。说明见 [docs/event.md](docs/event.md) | `cmd/example/event/event.go`；`GET /test/event` |
 | 双层刷新只读缓存 | `pkg/frame/refreshcache` | 数据源 → Redis → 内存；`Get` 内存未就绪才回落 Loader；`Jitter` 错开刷新 | `GET /api/products/summary`、详情页公告 `GET /api/products/:id` |
 | Redis key 命名空间 | `pkg/frame/rediskey` | 命名空间由应用注入（取 `server.name`），框架不给默认值；四类能力自动拼，业务 key 用 `App` 显式拼 | `cmd/example/bootstrap/redis.go`；`GET /test/redis-key` |
 | 健康检查 | `pkg/frame/healthcheck` | `/livez` 存活；`/readyz`（及兼容别名 `/health`）就绪 | `cmd/example/route/route.go` |
@@ -294,6 +298,7 @@ SIGHUP 热重启**默认关闭**。需要时在 `frame.New` 里加 `frame.WithRe
 
 - `[docs/dev-commands.md](docs/dev-commands.md)`：本地启动、清端口、探活、常用 curl。
 - `[docs/api-conventions.md](docs/api-conventions.md)`：分层/命名/校验规范，团队协作时应该遵守的规则。
+- `[docs/event.md](docs/event.md)`：进程内事件总线的用法、丢弃语义、停机顺序和指标。
 - `[docs/example-apifox.openapi.json](docs/example-apifox.openapi.json)`：示例应用 HTTP 契约，导入 Apifox。
 - `[pkg/frame/storage/README.md](pkg/frame/storage/README.md)`：对象存储客户端的配置项/接入指南。
 - `cmd/example` + `internal/example`：完整可运行的示例应用，覆盖本文档提到的每一项能力，直接 `go run` 起来对照着看最直观。
